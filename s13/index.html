@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Comparison: Conflict Semantics in rsync, rclone bisync, and Unison Across Mixed Filesystems — Jarether Griffward</title>
+<meta name="description" content="A technical comparison of how rsync, rclone bisync, and Unison handle simultaneous edits, case-sensitivity collisions, and tombstone deletions across Linux and SMB shares.">
+<style>
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;line-height:1.7;max-width:740px;margin:40px auto;padding:0 20px;color:#1f2937;background:#fafafa}
+header{border-bottom:1px solid #e5e7eb;padding-bottom:16px;margin-bottom:24px}
+h1{font-size:1.75rem;line-height:1.3;margin:0 0 8px;color:#111827}
+.meta{color:#6b7280;font-size:.92rem}
+h2,h3{color:#111827;margin-top:26px}
+code{background:#eef2ff;padding:2px 5px;border-radius:4px;font-size:.92em}
+a{color:#1d4ed8}
+footer{margin-top:40px;padding-top:16px;border-top:1px solid #e5e7eb;color:#6b7280;font-size:.9rem}
+</style>
+</head>
+<body>
+<article>
+<header>
+<h1>Comparison: Conflict Semantics in rsync, rclone bisync, and Unison Across Mixed Filesystems</h1>
+<p class="meta">By Jarether Griffward · Technical Field Notes</p>
+<p><em>A technical comparison of how rsync, rclone bisync, and Unison handle simultaneous edits, case-sensitivity collisions, and tombstone deletions across Linux and SMB shares.</em></p>
+</header>
+<p>Unidirectional tools never safely approximate bidirectional synchronization. Running <code>rsync --delete</code> alternately between two hosts silently erases newly created files on whichever peer runs second, because <code>rsync</code> lacks a persistent state database tracking prior revisions and intentional deletions.</p>
+<h2>Engine Comparison Table</h2>
+<p>| Tool | State Tracking | Conflict Handling | Deletion Propagation | Cross-OS Safety |</p>
+<p>| :--- | :--- | :--- | :--- | :--- |</p>
+<p>| <code>rsync --backup</code> | Stateless mtime/size | Overwrites or renames suffix | Unidirectional only | Requires <code>--iconv</code> flags |</p>
+<p>| <code>rclone bisync</code> | Dual Path1/Path2 listings | Keeps <code>.conflict1</code> / <code>.conflict2</code> | Tracks missing entries | Handles cloud modtimes |</p>
+<p>| <code>Unison</code> | Persistent archive hash DB | Prompts or skips conflicting path | Explicit archive diffing | Native case-collision guards |</p>
+<p>| <code>Syncthing</code> | Block-level index DB | Creates <code>.sync-conflict-*</code> copy | Vector-clock tombstones | Normalizes UTF-8 / case |</p>
+<h2>Choosing the Right Mechanism</h2>
+<p>When two workstations edit offline against a shared cloud remote, <a href="https://rclone.org/bisync/">rclone bisync documentation</a> describes how <code>--conflict-resolve</code> and <code>--conflict-loser</code> preserve both versions rather than guessing a winner solely by wall-clock timestamps. Clock drift across uncalibrated laptops makes newest-wins policies hazardous during field work.</p>
+<p>Meanwhile, mounting Windows NTFS or SMB shares onto Linux ext4 introduces case-collision hazards explained in <a href="https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file">Microsoft file naming rules</a>. Creating <code>Report.csv</code> and <code>report.csv</code> simultaneously on Linux breaks case-insensitive clients unless the sync engine detects collisions before writing.</p>
+<h2>Avoiding Silent Clobbers</h2>
+<p>Reserve <code>rsync</code> strictly for master-to-replica mirroring where one source of truth exists, leveraging <code>--backup --backup-dir</code> from the <a href="https://wiki.archlinux.org/title/Rsync">rsync ArchWiki reference</a> to archive overwritten revisions by timestamp. For true multi-writer directories, enforce stateful conflict copies, set <code>max-delete</code> safety guards so aborted mounts never propagate mass removals, and inspect diffs manually before purging duplicates. Pairing conflict-aware sync daemons with periodic read-only filesystem snapshots gives teams an extra rollback layer whenever bad rules fire. Always test new filter rules with <code>--dry-run</code> first before scheduling unattended bidirectional cron timers, and monitor conflict-suffix counts daily so misbehaving clients never silently fork hundreds of duplicate files. Adopting disciplined <a href="https://sq-quark.com/guide/sync-conflict">bidirectional sync conflict resolution</a> protects shared trees from accidental deletion storms.</p>
+<footer><p>Jarether Griffward evaluates file synchronization engines across mixed Linux, macOS, and Windows storage topologies. He focuses on preventing silent clobbers during bidirectional replication.</p></footer>
+</article>
+</body>
+</html>
