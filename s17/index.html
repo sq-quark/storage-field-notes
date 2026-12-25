@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Architecture Memo: Coordinating Multi-Host Append-Only Backups with Restic and Lockfiles — Jarether Griffward</title>
+<meta name="description" content="Design notes on safely sharing one object-storage backup repository across multiple Linux endpoints using append-only permissions, restic locks, and staggered prune windows.">
+<style>
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;line-height:1.7;max-width:740px;margin:40px auto;padding:0 20px;color:#1f2937;background:#fafafa}
+header{border-bottom:1px solid #e5e7eb;padding-bottom:16px;margin-bottom:24px}
+h1{font-size:1.75rem;line-height:1.3;margin:0 0 8px;color:#111827}
+.meta{color:#6b7280;font-size:.92rem}
+h2,h3{color:#111827;margin-top:26px}
+code{background:#eef2ff;padding:2px 5px;border-radius:4px;font-size:.92em}
+a{color:#1d4ed8}
+footer{margin-top:40px;padding-top:16px;border-top:1px solid #e5e7eb;color:#6b7280;font-size:.9rem}
+</style>
+</head>
+<body>
+<article>
+<header>
+<h1>Architecture Memo: Coordinating Multi-Host Append-Only Backups with Restic and Lockfiles</h1>
+<p class="meta">By Jarether Griffward · Technical Field Notes</p>
+<p><em>Design notes on safely sharing one object-storage backup repository across multiple Linux endpoints using append-only permissions, restic locks, and staggered prune windows.</em></p>
+</header>
+<h2>Threat Model and Coordination Challenge</h2>
+<p>Sharing one backup repository across laptops, build servers, and NAS appliances maximizes cross-host deduplication, yet introduces two serious operational risks: concurrent <code>prune</code> jobs corrupting active uploads, and a compromised workstation issuing delete commands against historical snapshots belonging to every peer.</p>
+<h2>Append-Only Client Topology</h2>
+<p>Deploying <code>rest-server --append-only</code> or S3 object-lock policies enforces strict privilege separation. Endpoints authenticate with scoped credentials permitted solely to write new data packs and snapshot manifests, never to unlink or overwrite existing blobs. Only a dedicated, firewalled maintenance controller holds delete permissions and executes scheduled <code>restic forget --prune</code> passes during quiet overnight windows.</p>
+<p>As documented in the <a href="https://restic.readthedocs.io/en/stable/030_preparing_a_new_repo.html">restic repository documentation</a>, non-exclusive locks allow multiple hosts to execute <code>restic backup</code> concurrently because data packs are content-addressed via SHA-256. Exclusive locks apply solely during <code>prune</code>, <code>check</code>, or <code>rebuild-index</code>, pausing new client writes briefly until index updates settle.</p>
+<h2>Avoiding Lock Deadlocks</h2>
+<p>Laptops suspending mid-backup frequently leave stale lock files behind, blocking nightly retention passes. Operators should implement three safeguards:</p>
+<ul>
+<li>Configure <code>restic unlock</code> inside maintenance pre-hooks only after verifying lock age exceeds two hours and zero active backups are running.</li>
+<li>Tag snapshots consistently (<code>--tag workstation --host $(hostname -s)</code>) so retention policies (<code>--group-by host,tags</code>) never cross-delete another machine&#x27;s history.</li>
+<li>Mirror the repository offsite using <a href="https://rclone.org/commands/rclone_copy/">rclone copy</a> to satisfy <a href="https://www.backblaze.com/blog/what-is-3-2-1-backup-strategy/">the 3-2-1 backup principle</a> across independent failure domains.</li>
+</ul>
+<h2>Verification Cadence</h2>
+<p>Schedule automated <code>restic check --read-data-subset=5%</code> jobs weekly from the maintenance controller to detect bitrot across pack files without re-downloading terabytes at once. Maintain an exported copy of the repository encryption password and emergency recovery key inside an offline hardware vault, because losing credentials locks every endpoint out of its own snapshots permanently. Additionally, log per-host backup exit codes and snapshot timestamps into Prometheus or simple healthcheck endpoints so silent cron failures surface within twenty-four hours. Rotate client access tokens quarterly without touching the underlying repository master key, and isolate each host&#x27;s staging lock timeouts cleanly inside systemd timer definitions. Clean <a href="https://sq-quark.com/guide/duoduan">multi-device repository coordination</a> delivers fleet-wide deduplication while ensuring one compromised endpoint cannot wipe shared archival history.</p>
+<footer><p>Jarether Griffward designs ransomware-resistant backup topologies for distributed Linux fleets. His architectures separate append-only client credentials from privileged repository pruning hosts.</p></footer>
+</article>
+</body>
+</html>
