@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CLI Cookbook: Isolating Single-Stream TCP Bottlenecks vs Storage Write Amplification — Jarether Griffward</title>
+<meta name="description" content="Practical Linux commands using ss, curl, and fio to distinguish TCP window starvation from NVMe write amplification when remote downloads crawl.">
+<style>
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;line-height:1.7;max-width:740px;margin:40px auto;padding:0 20px;color:#1f2937;background:#fafafa}
+header{border-bottom:1px solid #e5e7eb;padding-bottom:16px;margin-bottom:24px}
+h1{font-size:1.75rem;line-height:1.3;margin:0 0 8px;color:#111827}
+.meta{color:#6b7280;font-size:.92rem}
+h2,h3{color:#111827;margin-top:26px}
+code{background:#eef2ff;padding:2px 5px;border-radius:4px;font-size:.92em}
+a{color:#1d4ed8}
+footer{margin-top:40px;padding-top:16px;border-top:1px solid #e5e7eb;color:#6b7280;font-size:.9rem}
+</style>
+</head>
+<body>
+<article>
+<header>
+<h1>CLI Cookbook: Isolating Single-Stream TCP Bottlenecks vs Storage Write Amplification</h1>
+<p class="meta">By Jarether Griffward · Technical Field Notes</p>
+<p><em>Practical Linux commands using ss, curl, and fio to distinguish TCP window starvation from NVMe write amplification when remote downloads crawl.</em></p>
+</header>
+<p>Slow download speeds rarely point to a single culprit. On gigabit WAN links, single-stream throughput can collapse due to high round-trip latency paired with small TCP receive buffers, while local consumer QLC SSDs often stall below 80 MB/s once their pseudo-SLC write cache fills under sustained writes.</p>
+<h2>Step 1: Inspect Active Socket Congestion State</h2>
+<p>Capture live kernel socket metrics on the active transfer port using the <a href="https://man7.org/linux/man-pages/man8/ss.8.html">ss socket statistics tool</a>:</p>
+<p>```bash</p>
+<p>ss -tin dst :443</p>
+<p>```</p>
+<p>Inspect <code>cwnd</code>, <code>rtt</code>, <code>retrans</code>, and <code>rwnd_limited</code> fields closely. High <code>retrans</code> counts indicate packet loss along the transit path, whereas <code>rwnd_limited</code> signals that local receive buffers (<code>net.ipv4.tcp_rmem</code>) are capping the link&#x27;s bandwidth-delay product.</p>
+<h2>Step 2: Separate Wire Speed from Disk Flush Latency</h2>
+<p>Compare a memory-to-null HTTP pull against a direct unbuffered storage write test to isolate NIC saturation from disk bottlenecks:</p>
+<p>```bash</p>
+<p>curl -s -o /dev/null -w &quot;speed=%{speed_download}\n&quot; -r 0-536870911 &quot;$TARGET_TEST_URI&quot;</p>
+<p>fio --name=seqwrite --rw=write --bs=1M --size=4G --direct=1 --filename=/mnt/data/test.img</p>
+<p>```</p>
+<p>If <code>/dev/null</code> saturates the WAN link while <code>/mnt/data</code> drops sharply after thirty seconds, the bottleneck is flash write amplification, thermal throttling, or shingled magnetic recording (SMR) zone flushing rather than network congestion. The <a href="https://wiki.archlinux.org/title/Solid_state_drive">Arch Linux SSD tuning guide</a> explains how trim intervals and controller garbage collection degrade sustained sequential writes.</p>
+<h2>Step 3: Evaluate BBR and Multi-Stream Range Chunking</h2>
+<p>Switching Linux congestion control from <code>cubic</code> to <code>bbr</code> (<code>sysctl net.ipv4.tcp_congestion_control=bbr</code>) often lifts single-flow throughput across lossy long-haul paths by pacing packets around bottleneck bandwidth instead of packet-loss drops, as detailed in <a href="https://docs.kernel.org/networking/scaling.html">kernel networking documentation</a>. Pair <code>fq</code> qdisc scheduling with BBR so pacing timers fire smoothly without bursty micro-drops at egress queues, and inspect <code>ethtool -S</code> for NIC ring-buffer drops on 10GbE interfaces. When upstream origins enforce per-connection rate caps, parallelizing four HTTP range chunks outperforms single-socket tuning, provided disk queues can absorb concurrent writes without thrashing. Always test with <code>iperf3 -P 4</code> toward a local mirror node to confirm NIC hardware offloading works properly. Running disciplined <a href="https://sq-quark.com/help/download-slow">throughput bottleneck isolation checks</a> keeps engineers from blindly editing <code>sysctl.conf</code> when the true constraint sits inside saturated storage queues.</p>
+<footer><p>Jarether Griffward diagnoses end-to-end I/O bottlenecks spanning kernel TCP stacks, NIC ring buffers, and NVMe flash translation layers. His runbooks prioritize measurement before tuning sysctls.</p></footer>
+</article>
+</body>
+</html>
