@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Q&amp;A: Recovering Mid-Batch Cloud Mirror Failures, OAuth Expiry, and Inode Exhaustion — Jarether Griffward</title>
+<meta name="description" content="A troubleshooting Q&amp;A diagnosing sudden mid-batch sync halts caused by expired OAuth refresh tokens, ext4 inode exhaustion, and proxy TLS resets.">
+<style>
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;line-height:1.7;max-width:740px;margin:40px auto;padding:0 20px;color:#1f2937;background:#fafafa}
+header{border-bottom:1px solid #e5e7eb;padding-bottom:16px;margin-bottom:24px}
+h1{font-size:1.75rem;line-height:1.3;margin:0 0 8px;color:#111827}
+.meta{color:#6b7280;font-size:.92rem}
+h2,h3{color:#111827;margin-top:26px}
+code{background:#eef2ff;padding:2px 5px;border-radius:4px;font-size:.92em}
+a{color:#1d4ed8}
+footer{margin-top:40px;padding-top:16px;border-top:1px solid #e5e7eb;color:#6b7280;font-size:.9rem}
+</style>
+</head>
+<body>
+<article>
+<header>
+<h1>Q&amp;A: Recovering Mid-Batch Cloud Mirror Failures, OAuth Expiry, and Inode Exhaustion</h1>
+<p class="meta">By Jarether Griffward · Technical Field Notes</p>
+<p><em>A troubleshooting Q&amp;A diagnosing sudden mid-batch sync halts caused by expired OAuth refresh tokens, ext4 inode exhaustion, and proxy TLS resets.</em></p>
+</header>
+<p><strong>Q: Why did a 12-hour batch mirror fail abruptly at hour eight with <code>No space left on device</code> when <code>df -h</code> showed 40% free capacity?</strong></p>
+<p><strong>A:</strong> Classic <code>df -h</code> tracks block allocation rather than inode consumption. Mirroring millions of tiny configuration or telemetry files onto ext4 can exhaust 100% of statically pre-allocated inodes while gigabytes of disk blocks remain unused. Running <code>df -i</code> exposes <code>IUse% = 100%</code> immediately, as explained in the <a href="https://docs.kernel.org/filesystems/ext4/index.html">ext4 kernel documentation</a>; moving high-inode archives onto XFS or ZFS removes static inode ceilings.</p>
+<p><strong>Q: What causes <code>rclone</code> jobs to crash mid-run with <code>invalid_grant</code> or <code>401 Unauthorized</code> hours after starting?</strong></p>
+<p><strong>A:</strong> Long-lived transfers cross OAuth access-token lifetimes (typically 60 minutes). If the remote identity provider invalidates refresh tokens upon password rotation, concurrent re-auth races, or two hosts sharing one writable <code>rclone.conf</code>, token refresh fails mid-batch. Review <a href="https://rclone.org/docs/#config-file">rclone configuration persistence notes</a> and issue dedicated service-account credentials per worker host.</p>
+<p><strong>Q: Why do batch transfers stall behind corporate networks with <code>connection reset by peer</code> on 500 MB chunks?</strong></p>
+<p><strong>A:</strong> Transparent TLS proxies and stateful inspection firewalls often enforce idle socket timers or buffer payloads up to strict memory thresholds. Lowering multipart chunk sizes (<code>--s3-chunk-size 16M</code> or <code>--drive-chunk-size 32M</code>) and adding <code>--retries-sleep 10s</code> lets workers recover cleanly past transient socket resets, aligning with <a href="https://datatracker.ietf.org/doc/html/rfc8446">RFC 8446 TLS session behavior</a>.</p>
+<p><strong>Q: Should operators wipe the destination directory and restart from scratch after a mid-batch abort?</strong></p>
+<p><strong>A:</strong> Almost never. Deleting partially mirrored trees throws away hours of verified work and doubles cloud egress charges. Restarting with <code>--checksum</code> or <code>--ignore-existing</code> skips intact objects and only re-pushes missing or partial items, while <code>--error-on-no-transfer</code> flags silent empty runs inside CI wrappers. If destination files lack server-side MD5 or SHA-1 metadata, run <code>rclone check --download</code> on a sampled subset of recent objects to confirm end-to-end byte integrity before closing the incident ticket, and archive structured JSON retry logs for post-incident review. Applying methodical <a href="https://sq-quark.com/guide/zhuancun-fail">batch transfer failure recovery</a> preserves verified progress, respects upstream provider API quotas, and isolates transport root causes quickly whenever overnight cloud mirrors abort unexpectedly mid-run.</p>
+<footer><p>Jarether Griffward debugs enterprise archival mirrors and cloud gateway failures on Linux storage appliances. His notes isolate edge cases hidden behind generic I/O error logs.</p></footer>
+</article>
+</body>
+</html>
