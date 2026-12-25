@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Architecture Memo: Byte-Range Validation and ETag Guards in Resumable HTTP Transfers — Jarether Griffward</title>
+<meta name="description" content="An engineering memo detailing how Accept-Ranges, ETag validators, and If-Range preconditions prevent silent file corruption when resuming multi-gigabyte Linux CLI downloads.">
+<style>
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;line-height:1.7;max-width:740px;margin:40px auto;padding:0 20px;color:#1f2937;background:#fafafa}
+header{border-bottom:1px solid #e5e7eb;padding-bottom:16px;margin-bottom:24px}
+h1{font-size:1.75rem;line-height:1.3;margin:0 0 8px;color:#111827}
+.meta{color:#6b7280;font-size:.92rem}
+h2,h3{color:#111827;margin-top:26px}
+code{background:#eef2ff;padding:2px 5px;border-radius:4px;font-size:.92em}
+a{color:#1d4ed8}
+footer{margin-top:40px;padding-top:16px;border-top:1px solid #e5e7eb;color:#6b7280;font-size:.9rem}
+</style>
+</head>
+<body>
+<article>
+<header>
+<h1>Architecture Memo: Byte-Range Validation and ETag Guards in Resumable HTTP Transfers</h1>
+<p class="meta">By Jarether Griffward · Technical Field Notes</p>
+<p><em>An engineering memo detailing how Accept-Ranges, ETag validators, and If-Range preconditions prevent silent file corruption when resuming multi-gigabyte Linux CLI downloads.</em></p>
+</header>
+<h2>Context and Failure Mode</h2>
+<p>Interrupted multi-gigabyte transfers over unstable links often corrupt local artifacts when naive retry wrappers append bytes after an upstream file changes. A client issuing <code>curl -C -</code> assumes the remote payload stayed immutable since the original socket dropped. Without strict precondition headers, a CDN origin rotating a nightly tarball mid-transfer can splice bytes from build B onto the prefix of build A, leaving an archive that passes size checks yet fails decompression or produces subtle binary corruption.</p>
+<h2>Protocol Preconditions</h2>
+<p>Under <a href="https://datatracker.ietf.org/doc/html/rfc9110">RFC 9110 HTTP Semantics</a>, servers advertise byte-addressable seeking by returning <code>Accept-Ranges: bytes</code> alongside a strong <code>ETag</code> validator. Weak entity tags prefixed with <code>W/</code> only guarantee semantic equivalence rather than byte-for-byte identity, so automated fetchers must reject weak tags before attempting partial reconstruction. The <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Range_requests">MDN HTTP range requests guide</a> explains how <code>206 Partial Content</code> responses pair with <code>Content-Range: bytes start-end/total</code> headers to verify exact offset boundaries and detect origin truncation.</p>
+<p>When resuming an existing partial file, clients should send <code>If-Range</code> carrying the captured strong <code>ETag</code> rather than relying on <code>Last-Modified</code> timestamps alone, because one-second timestamp granularity misses rapid rebuilds inside CI pipelines. If the upstream resource changed, the origin responds with <code>200 OK</code> and streams a clean copy from byte zero instead of <code>206 Partial Content</code>. Reviewing the <a href="https://curl.se/docs/manpage.html">curl manpage options</a> shows how <code>--etag-save</code> and <code>--etag-compare</code> automate conditional validation without custom header parsing, while <code>--fail-with-body</code> prevents error HTML pages from overwriting binary payloads.</p>
+<h2>Recommended Wrapper Logic</h2>
+<p>1. Stage every incoming payload in a <code>.part</code> sibling file inside the target filesystem to keep the final <code>rename()</code> syscall atomic across crash boundaries.</p>
+<p>2. Record the initial <code>ETag</code> and <code>Content-Length</code> values in an adjacent <code>.meta</code> state file immediately upon receiving response headers.</p>
+<p>3. Require HTTP <code>206</code> plus matching <code>Content-Range</code> offsets before appending bytes; fall back to truncating <code>.part</code> if <code>200</code> arrives.</p>
+<p>4. Compute a final SHA-256 digest against the publisher manifest prior to promoting the completed artifact into read-only storage.</p>
+<p>For teams standardizing automated mirror scripts across unreliable edge gateways, documented <a href="https://sq-quark.com/guide/lixian-http">resumable HTTP transfer workflows</a> eliminate silent splice errors while preserving partial progress across disconnects.</p>
+<footer><p>Jarether Griffward architects resilient transport pipelines for Linux storage clusters and headless archive nodes. He regularly audits HTTP caching proxies and client retry logic under degraded WAN links.</p></footer>
+</article>
+</body>
+</html>
