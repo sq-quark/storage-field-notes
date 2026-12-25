@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Q&amp;A: Handling ZIP64 Overflows, Codepage Mismatches, and Streaming Integrity on Linux — Jarether Griffward</title>
+<meta name="description" content="Questions and answers explaining why legacy unzip tools fail on &gt;4 GiB archives, how Windows UTF-8 flags break filenames on Linux, and how to validate streams safely.">
+<style>
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;line-height:1.7;max-width:740px;margin:40px auto;padding:0 20px;color:#1f2937;background:#fafafa}
+header{border-bottom:1px solid #e5e7eb;padding-bottom:16px;margin-bottom:24px}
+h1{font-size:1.75rem;line-height:1.3;margin:0 0 8px;color:#111827}
+.meta{color:#6b7280;font-size:.92rem}
+h2,h3{color:#111827;margin-top:26px}
+code{background:#eef2ff;padding:2px 5px;border-radius:4px;font-size:.92em}
+a{color:#1d4ed8}
+footer{margin-top:40px;padding-top:16px;border-top:1px solid #e5e7eb;color:#6b7280;font-size:.9rem}
+</style>
+</head>
+<body>
+<article>
+<header>
+<h1>Q&amp;A: Handling ZIP64 Overflows, Codepage Mismatches, and Streaming Integrity on Linux</h1>
+<p class="meta">By Jarether Griffward · Technical Field Notes</p>
+<p><em>Questions and answers explaining why legacy unzip tools fail on &gt;4 GiB archives, how Windows UTF-8 flags break filenames on Linux, and how to validate streams safely.</em></p>
+</header>
+<p><strong>Q: Why does Info-ZIP <code>unzip</code> abort with central directory offset errors on multi-gigabyte archives?</strong></p>
+<p><strong>A:</strong> Classic 32-bit ZIP headers overflow at 4 GiB total archive size or 65,535 member entries. Modern packagers emit ZIP64 extended information headers, which older <code>unzip</code> builds parse inconsistently on certain platforms. Using <code>7z x</code> or <code>bsdtar -xf</code> handles 64-bit offsets cleanly according to <a href="https://en.wikipedia.org/wiki/ZIP_(file_format">ZIP format specifications</a>).</p>
+<p><strong>Q: How do archives created on Windows produce garbled filenames on ext4?</strong></p>
+<p><strong>A:</strong> Older Windows tools store local-codepage bytes without setting General Purpose Bit Flag 11 (UTF-8 encoding). Linux unpackers assume UTF-8 and emit replacement glyphs or invalid byte sequences. Passing <code>-O CP936</code> or <code>-O CP437</code> to <code>unzip</code>, or repairing extracted paths afterward with <code>convmv --notest</code>, restores readable names without modifying file bytes.</p>
+<p><strong>Q: Can an archive pass HTTP <code>Content-Length</code> checks yet still fail CRC32 extraction?</strong></p>
+<p><strong>A:</strong> Yes. <code>Content-Length</code> confirms total byte count, not bit-level integrity. If an upstream server truncated and padded a stream or flipped bits during assembly, <code>7z t archive.zip</code> immediately flags per-member CRC32 mismatches. For long-term Linux archival, pairing <code>tar</code> with <a href="https://facebook.github.io/zstd/">Zstandard compression</a> or explicit SHA-256 sidecars provides stronger validation and faster streaming recovery.</p>
+<p><strong>Q: Is it safe to extract untrusted archives directly inside production directories?</strong></p>
+<p><strong>A:</strong> Never. Malicious ZIPs can embed <code>../</code> path-traversal entries or symlinks pointing outside the extraction root, overwriting sensitive config files. Always unpack inside an isolated staging directory with <code>bsdtar --no-same-owner</code> or inspect member paths using <code>unzip -Z1</code> first, aligning with <a href="https://wiki.archlinux.org/title/Archiving_and_compression">Arch Linux archive guidelines</a>.</p>
+<p><strong>Q: What should I check before deleting a failing compressed bundle and re-downloading?</strong></p>
+<p><strong>A:</strong> Run <code>file archive.zip</code> to confirm you did not save an HTML portal error page named <code>.zip</code>, inspect the trailing bytes with <code>tail -c 64 archive.zip | xxd</code> for the <code>PK\x05\x06</code> End of Central Directory signature, and test <code>7z t</code> to separate truncated downloads from corrupted inner blocks. If the header is intact, partial recovery flags (<code>zip -FF</code>) frequently rescue uncorrupted entries from damaged multi-part bundles without forcing full mirror re-transfers. Working through structured <a href="https://sq-quark.com/help/zip-extract-fail">corrupted archive extraction remedies</a> often salvages intact members before a full re-pull becomes necessary.</p>
+<footer><p>Jarether Griffward resolves cross-OS archival incompatibilities across scientific data repositories and ingestion pipelines. He specializes in binary container formats and character encoding normalization.</p></footer>
+</article>
+</body>
+</html>
