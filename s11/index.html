@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CLI Cookbook: Reclaiming Hidden Blocks Across Btrfs Subvolumes, ZFS Holds, and NVMe — Jarether Griffward</title>
+<meta name="description" content="Practical Linux commands to uncover invisible space consumers in Btrfs snapshots, ZFS clones, deleted-but-open file handles, and un-trimmed NVMe namespaces.">
+<style>
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;line-height:1.7;max-width:740px;margin:40px auto;padding:0 20px;color:#1f2937;background:#fafafa}
+header{border-bottom:1px solid #e5e7eb;padding-bottom:16px;margin-bottom:24px}
+h1{font-size:1.75rem;line-height:1.3;margin:0 0 8px;color:#111827}
+.meta{color:#6b7280;font-size:.92rem}
+h2,h3{color:#111827;margin-top:26px}
+code{background:#eef2ff;padding:2px 5px;border-radius:4px;font-size:.92em}
+a{color:#1d4ed8}
+footer{margin-top:40px;padding-top:16px;border-top:1px solid #e5e7eb;color:#6b7280;font-size:.9rem}
+</style>
+</head>
+<body>
+<article>
+<header>
+<h1>CLI Cookbook: Reclaiming Hidden Blocks Across Btrfs Subvolumes, ZFS Holds, and NVMe</h1>
+<p class="meta">By Jarether Griffward · Technical Field Notes</p>
+<p><em>Practical Linux commands to uncover invisible space consumers in Btrfs snapshots, ZFS clones, deleted-but-open file handles, and un-trimmed NVMe namespaces.</em></p>
+</header>
+<p>Deleting 200 GiB of old build artifacts only to see <code>df -h</code> barely budge is a classic symptom of copy-on-write pinning or unlinked open descriptors. Standard <code>du -sh</code> walks visible directory trees, missing blocks pinned by snapshots, unpruned backup packs, and stale flash erase blocks.</p>
+<h2>1. Locate Unlinked Open File Handles</h2>
+<p>Running daemons keep deleted files allocated on disk until their open file descriptors close:</p>
+<p>```bash</p>
+<p>lsof +L1 /mnt/data</p>
+<p>```</p>
+<p>Restarting or reloading the owning process frees those orphaned inodes immediately without rebooting.</p>
+<h2>2. Audit Btrfs Exclusive Snapshot Extents</h2>
+<p>On Btrfs volumes, deleted files stay pinned inside older subvolume snapshots. Inspect actual exclusive usage and chunk allocation via the <a href="https://btrfs.readthedocs.io/en/latest/">Btrfs documentation</a>:</p>
+<p>```bash</p>
+<p>btrfs filesystem df /mnt/btrfs</p>
+<p>btrfs qgroup show -re /mnt/btrfs</p>
+<p>```</p>
+<p>After pruning obsolete snapshots (<code>btrfs subvolume delete</code>), run a filtered balance (<code>btrfs balance start -dusage=50 /mnt/btrfs</code>) only when unallocated chunk space has grown severely fragmented.</p>
+<h2>3. Release ZFS Snapshot Holds and Prune Restic Packs</h2>
+<p>On ZFS, check <code>zfs list -t snapshot -o name,used,refer</code> and inspect <code>zfs holds</code> that block automated retention scripts from expiring old clones. Similarly, running <code>restic forget --prune</code> repacks partially referenced pack files rather than merely dropping snapshot pointers, reclaiming remote or local object space as explained in <a href="https://restic.readthedocs.io/en/stable/060_forget.html">restic maintenance guides</a>.</p>
+<h2>4. Issue Periodic NVMe Discard</h2>
+<p>Solid-state drives suffer write amplification when invalidated logical blocks are never released to the controller&#x27;s garbage collector. Schedule <code>fstrim -v /mnt/nvme</code> weekly through <code>fstrim.timer</code> following the <a href="https://man7.org/linux/man-pages/man8/fstrim.8.html">fstrim manual page</a>, avoiding continuous synchronous <code>discard</code> mount flags on latency-sensitive workloads. On ZFS pools hosting NVMe vdevs, enable <code>autotrim=on</code> or run <code>zpool trim</code> during off-peak hours so freed blocks reach flash firmware cleanly without spiking live I/O wait. If trimming over USB-NVMe bridges fails silently, inspect <code>lsblk --discard</code> (<code>DISC-MAX</code>) to verify UASP UNMAP passthrough support, and check <code>dmesg</code> for kernel quirks before enabling periodic discard jobs on external enclosures. Combining descriptor audits, snapshot pruning, pack compaction, and scheduled trims turns guesswork into repeatable <a href="https://sq-quark.com/guide/clean-space">storage reclamation checklists</a> across Linux workstations and servers while keeping SSD write amplification consistently low.</p>
+<footer><p>Jarether Griffward specializes in Linux copy-on-write storage diagnostics and flash wear management. He helps infrastructure teams reconcile mysterious gaps between du output and raw block usage.</p></footer>
+</article>
+</body>
+</html>
