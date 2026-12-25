@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Benchmark Notes: Concurrency Limits, Token Buckets, and Backoff in rclone Pipelines — Jarether Griffward</title>
+<meta name="description" content="A comparison table and operational analysis of concurrency flags, API transaction caps, and HTTP 429 retry-after backoff strategies across Linux CLI transfer tools.">
+<style>
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;line-height:1.7;max-width:740px;margin:40px auto;padding:0 20px;color:#1f2937;background:#fafafa}
+header{border-bottom:1px solid #e5e7eb;padding-bottom:16px;margin-bottom:24px}
+h1{font-size:1.75rem;line-height:1.3;margin:0 0 8px;color:#111827}
+.meta{color:#6b7280;font-size:.92rem}
+h2,h3{color:#111827;margin-top:26px}
+code{background:#eef2ff;padding:2px 5px;border-radius:4px;font-size:.92em}
+a{color:#1d4ed8}
+footer{margin-top:40px;padding-top:16px;border-top:1px solid #e5e7eb;color:#6b7280;font-size:.9rem}
+</style>
+</head>
+<body>
+<article>
+<header>
+<h1>Benchmark Notes: Concurrency Limits, Token Buckets, and Backoff in rclone Pipelines</h1>
+<p class="meta">By Jarether Griffward · Technical Field Notes</p>
+<p><em>A comparison table and operational analysis of concurrency flags, API transaction caps, and HTTP 429 retry-after backoff strategies across Linux CLI transfer tools.</em></p>
+</header>
+<p>Cranking transfer threads to extreme values rarely accelerates end-to-end sync jobs against rate-limited remote endpoints. Aggressive parallelism exhausts per-second API transaction quotas long before saturating NIC capacity, triggering cascading <code>429 Too Many Requests</code> storms that force entire worker pools into exponential sleep loops and waste hours on duplicate metadata probes.</p>
+<h2>Transport Pacing Matrix</h2>
+<p>| Tool | Concurrency Flag | API Rate Control | Backoff Mechanism | Best Workload Fit |</p>
+<p>| :--- | :--- | :--- | :--- | :--- |</p>
+<p>| <code>rclone</code> | <code>--transfers</code> / <code>--checkers</code> | <code>--tpslimit</code> + <code>--tpslimit-burst</code> | Honors <code>Retry-After</code> headers | High-file-count cloud sync |</p>
+<p>| <code>aria2c</code> | <code>--max-concurrent-downloads</code> | <code>--max-overall-download-limit</code> | Fixed <code>--retry-wait</code> seconds | Large HTTP/metalink archives |</p>
+<p>| <code>curl</code> | <code>--parallel --parallel-max</code> | <code>--limit-rate</code> token bucket | <code>--retry</code> exponential backoff | Scripted single-file fetches |</p>
+<p>| <code>rsync</code> | Single stream per session | <code>--bwlimit=RATE</code> KiB/s | External shell loop required | LAN/SSH delta mirroring |</p>
+<h2>Why Token Buckets Outperform Raw Thread Caps</h2>
+<p>According to the <a href="https://rclone.org/docs/">rclone core documentation</a>, separating metadata <code>--checkers</code> from payload <code>--transfers</code> prevents directory listings from starving active byte streams. Adding <code>--tpslimit 8</code> alongside <code>--tpslimit-burst 16</code> enforces a steady token-bucket ceiling on HTTP API calls, which keeps small-file creation bursts safely beneath strict provider thresholds without crippling large-object throughput.</p>
+<p>When upstream gateways still emit throttling responses, honoring <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/429">MDN HTTP 429 Too Many Requests</a> semantics matters far more than blind retries. Ignoring <code>Retry-After</code> durations causes clients to hammer locked accounts, extending cooldown penalties across every worker sharing that IP prefix and triggering multi-minute circuit breakers.</p>
+<h2>Bandwidth Fairness on Shared Gateways</h2>
+<p>Running unthrottled nightly backups over residential or branch-office uplinks degrades interactive SSH and DNS latency through upstream bufferbloat. Configuring <code>--bwlimit</code> time-of-day schedules in <code>rclone</code> (<code>&quot;08:00,5M 23:00,off&quot;</code>) alongside kernel traffic shaping documented in <a href="https://docs.kernel.org/networking/scaling.html">Linux networking scaling guides</a> maintains responsive control-plane traffic during multi-hour transfers. Monitoring <code>429</code> error counters and per-transfer latency percentiles lets operators tighten caps proactively before provider bans freeze overnight sync windows. Operators calibrating multi-tenant ingest pipelines should consult established <a href="https://sq-quark.com/guide/lixian-limit">remote queue concurrency limits</a> so retry budgets remain predictable under peak load.</p>
+<footer><p>Jarether Griffward tunes large-scale data movement jobs between on-premise NVMe scratch pools and object storage endpoints. His benchmarks emphasize predictable API pacing over peak burst speeds.</p></footer>
+</article>
+</body>
+</html>
