@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Architecture Memo: Eliminating Millions-of-Files Metadata Latency in rsync and ZFS Replication — Jarether Griffward</title>
+<meta name="description" content="An architectural deep dive into why small-file tree walks bottleneck rsync and rclone, and how --fast-list, vdev special metadata allocation, and ZFS send/recv eliminate stat overhead.">
+<style>
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;line-height:1.7;max-width:740px;margin:40px auto;padding:0 20px;color:#1f2937;background:#fafafa}
+header{border-bottom:1px solid #e5e7eb;padding-bottom:16px;margin-bottom:24px}
+h1{font-size:1.75rem;line-height:1.3;margin:0 0 8px;color:#111827}
+.meta{color:#6b7280;font-size:.92rem}
+h2,h3{color:#111827;margin-top:26px}
+code{background:#eef2ff;padding:2px 5px;border-radius:4px;font-size:.92em}
+a{color:#1d4ed8}
+footer{margin-top:40px;padding-top:16px;border-top:1px solid #e5e7eb;color:#6b7280;font-size:.9rem}
+</style>
+</head>
+<body>
+<article>
+<header>
+<h1>Architecture Memo: Eliminating Millions-of-Files Metadata Latency in rsync and ZFS Replication</h1>
+<p class="meta">By Jarether Griffward · Technical Field Notes</p>
+<p><em>An architectural deep dive into why small-file tree walks bottleneck rsync and rclone, and how --fast-list, vdev special metadata allocation, and ZFS send/recv eliminate stat overhead.</em></p>
+</header>
+<h2>The Small-File Wall</h2>
+<p>A 10 Gbps network link provides minimal benefit when synchronizing three million 4 KB files over spinning disks. Instead of streaming sequential bytes, <code>rsync</code> and <code>rclone</code> spend hours issuing blocking <code>lstat()</code> calls and paginated directory listings, saturating random read IOPS long before wire utilization passes five percent.</p>
+<h2>Why Tree-Walk Sync Degrades</h2>
+<p>Classic file-level synchronizers must traverse every directory inode on both source and destination to compare sizes and modification timestamps. On mechanical HDD RAID arrays, cold inode lookups force thousands of physical head seeks per minute. Against object storage, recursive <code>ListObjects</code> calls incur per-prefix round-trip latency unless clients enable flattened scans via <code>--fast-list</code>, documented in <a href="https://rclone.org/docs/#fast-list">rclone performance flags</a>.</p>
+<h2>Architectural Remedies</h2>
+<p>1. <strong>Block-level snapshot replication:</strong> Replacing <code>rsync</code> with <code>zfs send -i @prev @curr | zfs recv</code> bypasses directory traversal entirely. Because ZFS walks changed transaction groups inside its B-tree (<code>DMU</code>), incremental replication transfers only modified blocks at full wire speed, as detailed in <a href="https://openzfs.github.io/openzfs-docs/man/master/8/zfs-send.8.html">OpenZFS replication workflows</a>.</p>
+<p>2. <strong>Special metadata vdevs and ARC tuning:</strong> Adding mirrored NVMe special vdevs to spinning ZFS pools keeps small metadata blocks permanently on flash, cutting directory walk latency by orders of magnitude. Similarly, lowering <code>vm.vfs_cache_pressure</code> keeps hot dentries resident in Linux page cache between runs.</p>
+<p>3. <strong>Content-addressed chunking:</strong> Tools like <a href="https://borgbackup.readthedocs.io/en/stable/">BorgBackup</a> deduplicate small files into large append-only segment packs once locally, turning millions of tiny objects into megabyte-scale sequential transfers offsite.</p>
+<h2>Pragmatic Fallback for Non-ZFS Hosts</h2>
+<p>When <code>rsync</code> remains mandatory across heterogeneous filesystems, pass <code>--inplace</code> for large VM images, shard top-level directories across parallel <code>xargs</code> workers, and omit <code>-z</code> compression over fast LAN links where CPU zlib overhead throttles throughput. Where source applications emit millions of immutable daily logs, bundling closed directories into compressed <code>.tar.zst</code> archives prior to replication eliminates future tree-walk overhead altogether and accelerates offsite restore times. Adding <code>--whole-file</code> on local NVMe-to-NVMe copies skips rolling checksum calculations as well, cutting CPU utilization dramatically when copying large pre-compressed media objects across fast local mounts. Running targeted <a href="https://sq-quark.com/guide/sync-slow">slow synchronization diagnostics</a> reveals immediately whether transfer latency stems from WAN congestion or cold inode seeks.</p>
+<footer><p>Jarether Griffward optimizes high-inode backup repositories holding tens of millions of source artifacts and telemetry logs. His architecture notes target metadata IOPS bottlenecks on spinning arrays.</p></footer>
+</article>
+</body>
+</html>
