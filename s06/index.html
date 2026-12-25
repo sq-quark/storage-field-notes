@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Postmortem: Why Interrupted Transfers Leave Zero-Byte Artifacts Behind on tmpfs — Jarether Griffward</title>
+<meta name="description" content="Investigating zero-byte file incidents caused by premature file creation, non-atomic POSIX renames, and silent tmpfs exhaustion during automated CLI fetches.">
+<style>
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;line-height:1.7;max-width:740px;margin:40px auto;padding:0 20px;color:#1f2937;background:#fafafa}
+header{border-bottom:1px solid #e5e7eb;padding-bottom:16px;margin-bottom:24px}
+h1{font-size:1.75rem;line-height:1.3;margin:0 0 8px;color:#111827}
+.meta{color:#6b7280;font-size:.92rem}
+h2,h3{color:#111827;margin-top:26px}
+code{background:#eef2ff;padding:2px 5px;border-radius:4px;font-size:.92em}
+a{color:#1d4ed8}
+footer{margin-top:40px;padding-top:16px;border-top:1px solid #e5e7eb;color:#6b7280;font-size:.9rem}
+</style>
+</head>
+<body>
+<article>
+<header>
+<h1>Postmortem: Why Interrupted Transfers Leave Zero-Byte Artifacts Behind on tmpfs</h1>
+<p class="meta">By Jarether Griffward · Technical Field Notes</p>
+<p><em>Investigating zero-byte file incidents caused by premature file creation, non-atomic POSIX renames, and silent tmpfs exhaustion during automated CLI fetches.</em></p>
+</header>
+<h2>What Happened</h2>
+<p>An automated nightly pipeline reported <code>200 OK</code> exit codes across fourteen archived bundles, yet downstream indexers crashed reading empty zero-byte files. Directory listings showed exact target filenames with <code>0</code> bytes and current timestamps, fooling naive <code>[ -f target ]</code> existence checks into skipping retries on every subsequent scheduled run.</p>
+<h2>Tracing the POSIX Write Path</h2>
+<p>Standard shell redirection (<code>curl URL &gt; output.tar</code>) opens and truncates the destination path before <code>curl</code> even resolves DNS or opens a TCP socket. If TLS handshakes abort, upstream auth fails, or <code>curl</code> exits non-zero without <code>pipefail</code>, the zero-byte shell-created inode stays behind on disk. Even downloaders writing directly to the final filename leave empty or half-flushed entries whenever the kernel OOM-killer terminates the writer mid-buffer.</p>
+<p>A secondary trigger surfaced inside the container&#x27;s <code>/tmp</code> directory, backed by memory-resident <a href="https://man7.org/linux/man-pages/man5/tmpfs.5.html">Linux tmpfs mounts</a>. Because default <code>tmpfs</code> caps at 50% of physical RAM, concurrent multi-part buffering hit <code>ENOSPC</code> mid-stream; flawed exception handling swallowed the write error after touching an empty stub on the persistent target mount.</p>
+<h2>Atomic Staging Pattern</h2>
+<p>Safe Linux ingestion scripts must obey POSIX atomicity rules documented in the <a href="https://man7.org/linux/man-pages/man2/rename.2.html">rename(2) system call manual</a>. Write incoming bytes into a uniquely named temporary file on the <strong>same filesystem mount</strong> as the destination, call <code>fsync</code> on the file descriptor, and invoke <code>rename()</code> only after verifying non-zero byte counts and expected <code>Content-Length</code> headers. Cross-filesystem moves fall back to non-atomic copy-and-unlink operations, reintroducing partial visibility windows.</p>
+<p>Reviewing <a href="https://www.gnu.org/software/bash/manual/bash.html">GNU Bash redirection behavior</a> reinforces why pipelines should use <code>-o</code> into a staging directory rather than <code>&gt; target</code> until payloads pass checksum validation. Adding <code>-s</code> size checks (<code>[ -s target ]</code>) alongside strict <code>set -euo pipefail</code> guards subsequent cron runs against poisoned stubs, while monitoring <code>/tmp</code> mount utilization alerts operators long before ephemeral buffering overflows RAM. Also verify container <code>ulimit -f</code> file-size caps and systemd <code>MemoryLimit</code> directives, which quietly terminate writers mid-flush and leave orphaned zero-byte placeholders in output folders. Whenever automated monitors flag empty artifacts or interrupted files, following structured <a href="https://sq-quark.com/help/download-0kb">zero-byte download recovery steps</a> ensures operators purge zero-byte inodes and rebuild caches cleanly.</p>
+<footer><p>Jarether Griffward audits Linux filesystem durability and crash-recovery edge cases across containerized ingest pipelines. He focuses on atomic write patterns that survive sudden power loss.</p></footer>
+</article>
+</body>
+</html>
