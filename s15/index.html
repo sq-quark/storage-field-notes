@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CLI Cookbook: Deterministic macOS APFS to Linux ext4 Synchronization via rsync and borg — Jarether Griffward</title>
+<meta name="description" content="Practical recipes for syncing macOS workstations to Linux backup targets while handling UTF-8 NFD/NFC normalization, AppleDouble sidecars, and APFS snapshot consistency.">
+<style>
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;line-height:1.7;max-width:740px;margin:40px auto;padding:0 20px;color:#1f2937;background:#fafafa}
+header{border-bottom:1px solid #e5e7eb;padding-bottom:16px;margin-bottom:24px}
+h1{font-size:1.75rem;line-height:1.3;margin:0 0 8px;color:#111827}
+.meta{color:#6b7280;font-size:.92rem}
+h2,h3{color:#111827;margin-top:26px}
+code{background:#eef2ff;padding:2px 5px;border-radius:4px;font-size:.92em}
+a{color:#1d4ed8}
+footer{margin-top:40px;padding-top:16px;border-top:1px solid #e5e7eb;color:#6b7280;font-size:.9rem}
+</style>
+</head>
+<body>
+<article>
+<header>
+<h1>CLI Cookbook: Deterministic macOS APFS to Linux ext4 Synchronization via rsync and borg</h1>
+<p class="meta">By Jarether Griffward · Technical Field Notes</p>
+<p><em>Practical recipes for syncing macOS workstations to Linux backup targets while handling UTF-8 NFD/NFC normalization, AppleDouble sidecars, and APFS snapshot consistency.</em></p>
+</header>
+<p>Syncing macOS APFS directories directly to Linux ext4 targets using macOS&#x27;s aging built-in <code>rsync</code> 2.6.9 introduces Unicode glitches, broken extended-attribute translation, and silent <code>.DS_Store</code> pollution. Installing modern <code>rsync</code> 3.x via Homebrew and pairing it with <code>borg</code> snapshots yields deterministic, bit-clean archives across both platforms.</p>
+<h2>Recipe 1: Normalize UTF-8 Decomposed Filenames</h2>
+<p>APFS and legacy HFS+ workflows frequently emit NFD decomposed UTF-8 code points for accented characters, whereas Linux expects NFC precomposed sequences. Translate filename encodings inline during transfer without touching contents:</p>
+<p>```bash</p>
+<p>rsync -avh --iconv=utf-8-mac,utf-8 --delete-excluded \</p>
+<p>--exclude=&#x27;.DS_Store&#x27; --exclude=&#x27;._*&#x27; --exclude=&#x27;.Spotlight-V100&#x27; \</p>
+<p>~/Projects/ backup-box:/srv/backups/mac-projects/</p>
+<p>```</p>
+<p>The <a href="https://man7.org/linux/man-pages/man1/rsync.1.html">rsync manual page</a> documents how <code>--iconv</code> maps character representations cleanly so repeated incremental runs never re-transfer unchanged accented filenames.</p>
+<h2>Recipe 2: Strip Non-Portable Resource Forks Safely</h2>
+<p>Copying files onto filesystems lacking macOS resource-fork semantics creates <code>._filename</code> AppleDouble stubs; Apple&#x27;s <a href="https://support.apple.com/guide/disk-utility/file-system-formats-available-in-disk-utility-dsku19ed921c/mac">Disk Utility filesystem guide</a> outlines how APFS differs from non-Apple volumes. Keep <code>.DS_Store</code> and <code>._*</code> excluded from Linux archival trees, while preserving POSIX executable bits (<code>-p</code>) and timestamps (<code>-t</code>). Avoid <code>-X</code> across incompatible xattr namespaces unless your destination specifically stores macOS quarantine tags.</p>
+<h2>Recipe 3: Snapshot Consistent Backups with Borg</h2>
+<p>For encrypted, deduplicated workstation backups to a Linux SSH host, pair <code>borg create</code> with explicit macOS exclusions and fast Zstandard compression:</p>
+<p>```bash</p>
+<p>borg create --compression zstd,3 --exclude-caches \</p>
+<p>--exclude &#x27;<strong>/node_modules&#x27; --exclude &#x27;</strong>/.Trash&#x27; \</p>
+<p>ssh://backup-box/srv/borg/workstation::&#x27;{hostname}-{now:%Y-%m-%d}&#x27; ~/Documents</p>
+<p>```</p>
+<p>As covered in the <a href="https://borgbackup.readthedocs.io/en/stable/usage/help.html#borg-help-patterns">BorgBackup exclusion patterns guide</a>, <code>--exclude-caches</code> automatically skips directories tagged with <code>CACHEDIR.TAG</code> markers. Schedule <code>borg check --verify-data</code> periodically from the Linux server side using append-only SSH keys so a compromised laptop cannot prune historical workstation snapshots. Before automating launchd timers on macOS, grant Full Disk Access to the SSH/Borg wrapper binary inside Privacy settings, otherwise Time Machine snapshots, Mail databases, and protected user containers trigger silent permission-denied skips during unattended overnight runs. Also test restoring a single directory with <code>borg extract --dry-run</code> monthly to verify macOS quarantine attributes and permissions reconstruct cleanly. Establishing repeatable <a href="https://sq-quark.com/guide/sync-mac">macOS-to-Linux archive synchronization</a> ensures Apple workstations back up cleanly to Linux storage without encoding collisions, runaway metadata bloat, or skipped protected directories.</p>
+<footer><p>Jarether Griffward manages heterogeneous developer fleets bridging Apple Silicon laptops with Debian storage servers. He focuses on clean filename encoding and exclusion hygiene across OS boundaries.</p></footer>
+</article>
+</body>
+</html>
