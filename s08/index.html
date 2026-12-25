@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Checklist: Relocating Transfer Scratch Paths and Backup Caches Off Root NVMe Volumes — Jarether Griffward</title>
+<meta name="description" content="An operational checklist for moving aria2 scratch folders, restic caches, and systemd download targets onto dedicated XFS or ZFS partitions without breaking permissions.">
+<style>
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;line-height:1.7;max-width:740px;margin:40px auto;padding:0 20px;color:#1f2937;background:#fafafa}
+header{border-bottom:1px solid #e5e7eb;padding-bottom:16px;margin-bottom:24px}
+h1{font-size:1.75rem;line-height:1.3;margin:0 0 8px;color:#111827}
+.meta{color:#6b7280;font-size:.92rem}
+h2,h3{color:#111827;margin-top:26px}
+code{background:#eef2ff;padding:2px 5px;border-radius:4px;font-size:.92em}
+a{color:#1d4ed8}
+footer{margin-top:40px;padding-top:16px;border-top:1px solid #e5e7eb;color:#6b7280;font-size:.9rem}
+</style>
+</head>
+<body>
+<article>
+<header>
+<h1>Checklist: Relocating Transfer Scratch Paths and Backup Caches Off Root NVMe Volumes</h1>
+<p class="meta">By Jarether Griffward · Technical Field Notes</p>
+<p><em>An operational checklist for moving aria2 scratch folders, restic caches, and systemd download targets onto dedicated XFS or ZFS partitions without breaking permissions.</em></p>
+</header>
+<p>Placing heavy download scratch directories or <code>restic</code> index caches inside <code>/home</code> or <code>/var/cache</code> on a small root NVMe partition invites abrupt system freezes whenever a queued archive fills the root filesystem. Moving transient I/O onto a dedicated data volume requires updating mount ordering, service sandboxes, and ownership cleanly so reboots never revert paths to unmounted stubs.</p>
+<h2>Pre-Migration Verification</h2>
+<ul>
+<li>[ ] <strong>Confirm target filesystem capabilities:</strong> Ensure the destination volume uses <a href="https://docs.kernel.org/filesystems/xfs/index.html">Linux XFS</a> or ext4/ZFS rather than exFAT, preserving POSIX permissions, sparse files, and hardlinks required by backup metadata caches.</li>
+<li>[ ] <strong>Drain active transfer daemons:</strong> Stop <code>aria2</code>, <code>rclone</code>, or <code>transmission-daemon</code> cleanly so open <code>.part</code> descriptors flush dirty pages before copying.</li>
+<li>[ ] <strong>Audit systemd unit sandboxing:</strong> Inspect <code>/etc/systemd/system/*.service</code> for <code>ProtectHome=</code>, <code>ReadWritePaths=</code>, or <code>PrivateTmp=</code> directives that silently block writes outside <code>/var</code>.</li>
+</ul>
+<h2>Cutover Execution</h2>
+<ul>
+<li>[ ] <strong>Mount via systemd with strict ordering:</strong> Create a <code>.mount</code> unit and add <code>RequiresMountsFor=/mnt/scratch</code> as outlined in <a href="https://www.freedesktop.org/software/systemd/man/latest/systemd.mount.html">systemd.mount documentation</a> so transfer daemons never write into an empty stub folder on root if an array boots late.</li>
+<li>[ ] <strong>Preserve extended attributes and SELinux labels:</strong> Mirror existing scratch trees with <code>rsync -aHAX</code> and verify security contexts via <code>restorecon -Rv</code> on RHEL-derived hosts.</li>
+<li>[ ] <strong>Redirect backup cache variables:</strong> Export <code>RESTIC_CACHE_DIR=/mnt/scratch/restic-cache</code> inside service environment files, matching expectations in <a href="https://restic.readthedocs.io/en/stable/030_preparing_a_new_repo.html">restic repository environment docs</a>.</li>
+</ul>
+<h2>Post-Cutover Validation</h2>
+<ul>
+<li>[ ] <strong>Trigger a test write as the daemon user:</strong> Run <code>sudo -u transfer touch /mnt/scratch/probe &amp;&amp; rm /mnt/scratch/probe</code> to confirm non-root write access.</li>
+<li>[ ] <strong>Verify disk space reporting:</strong> Confirm <code>df -hT /mnt/scratch</code> reflects the dedicated volume before purging the old root directory.</li>
+<li>[ ] <strong>Simulate reboot mount ordering:</strong> Reboot the host or restart the <code>.mount</code> and worker units together to verify dependencies hold cleanly when external PCIe or USB enclosures initialize slowly.</li>
+<li>[ ] <strong>Update logrotate and cleanup timers:</strong> Point existing age-based cleanup cron jobs at the new mount point so orphaned staging files never accumulate indefinitely.</li>
+</ul>
+<p>Following verified <a href="https://sq-quark.com/help/change-download-path">download directory migration procedures</a> prevents silent root-disk exhaustion and ensures unattended services wait cleanly for external mounts.</p>
+<footer><p>Jarether Griffward designs partition layouts and systemd storage dependencies for multi-disk Linux workstations. He advocates strict separation between OS root volumes and transient ingest scratch space.</p></footer>
+</article>
+</body>
+</html>
