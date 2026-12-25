@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Postmortem: Why rm Fails with ENOSPC on 100% Full Copy-on-Write Filesystems — Jarether Griffward</title>
+<meta name="description" content="A postmortem examining why Btrfs metadata chunk exhaustion and ZFS transaction group allocations reject file deletion at 100% capacity, plus safe recovery steps.">
+<style>
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;line-height:1.7;max-width:740px;margin:40px auto;padding:0 20px;color:#1f2937;background:#fafafa}
+header{border-bottom:1px solid #e5e7eb;padding-bottom:16px;margin-bottom:24px}
+h1{font-size:1.75rem;line-height:1.3;margin:0 0 8px;color:#111827}
+.meta{color:#6b7280;font-size:.92rem}
+h2,h3{color:#111827;margin-top:26px}
+code{background:#eef2ff;padding:2px 5px;border-radius:4px;font-size:.92em}
+a{color:#1d4ed8}
+footer{margin-top:40px;padding-top:16px;border-top:1px solid #e5e7eb;color:#6b7280;font-size:.9rem}
+</style>
+</head>
+<body>
+<article>
+<header>
+<h1>Postmortem: Why rm Fails with ENOSPC on 100% Full Copy-on-Write Filesystems</h1>
+<p class="meta">By Jarether Griffward · Technical Field Notes</p>
+<p><em>A postmortem examining why Btrfs metadata chunk exhaustion and ZFS transaction group allocations reject file deletion at 100% capacity, plus safe recovery steps.</em></p>
+</header>
+<h2>Incident Timeline</h2>
+<p>A logging server backed by a 4 TB Btrfs volume hit 100% allocation after an unthrottled debug flag filled <code>/var/log</code>. When operators attempted <code>rm /var/log/huge.log</code>, the kernel returned <code>No space left on device</code> (<code>ENOSPC</code>), leaving administrators locked out of routine cleanup while active services crashed.</p>
+<h2>Why Deleting Files Requires Free Space</h2>
+<p>Unlike overwrite-in-place filesystems, copy-on-write engines allocate fresh metadata tree nodes before updating directory pointers and freeing old extents. When Btrfs consumes every unallocated device chunk and metadata blocks fill completely, even an <code>unlink()</code> operation lacks scratch blocks to commit the updated B-tree leaf, as detailed in <a href="https://docs.kernel.org/filesystems/btrfs.html">Linux kernel Btrfs documentation</a>. ZFS mitigates this deadlock partially via <code>spa_slop_shift</code> reservations documented in <a href="https://openzfs.github.io/openzfs-docs/Performance%20and%20Tuning/Module%20Parameters.html">OpenZFS module parameters</a>, though exhausting slop space through snapshots or oversized writes triggers identical stalls.</p>
+<h2>Emergency Recovery Steps</h2>
+<p>1. <strong>Avoid <code>rm</code> on pinned snapshot targets:</strong> Deleting a file shared by a read-only snapshot frees zero data blocks while consuming extra metadata chunks.</p>
+<p>2. <strong>Truncate un-snapshotted logs in place:</strong> Running <code>: &gt; /var/log/huge.log</code> or invoking <a href="https://man7.org/linux/man-pages/man1/truncate.1.html">GNU truncate</a> (<code>truncate -s 0</code>) frequently succeeds where <code>rm</code> stalls, or temporarily attach a loopback/USB device via <code>btrfs device add</code> so a metadata balance can reclaim fragmented chunks before removing the temporary device.</p>
+<p>3. <strong>Drop oldest snapshots first:</strong> Removing the oldest non-critical snapshot immediately releases exclusive extents without writing new user payloads.</p>
+<h2>Long-Term Prevention</h2>
+<p>Reserve 10–15% headroom on copy-on-write pools, isolate <code>/var/log</code> onto a separate quota-bounded subvolume, and alert on <code>btrfs filesystem usage</code> or <code>zpool list</code> capacity thresholds at 80%. On ZFS deployments, setting a dummy <code>refreservation</code> on the root dataset acts as an emergency space buffer that administrators can shrink to zero during an outage to unlock instant breathing room for snapshot cleanup. On Btrfs systems, run periodic balance filters on empty or sparse chunks (<code>-dusage=10</code>) before pools hit critical saturation, and configure <code>systemd-journald</code> <code>SystemMaxUse=</code> ceilings so runaway logs never consume entire root partitions overnight. Establishing clear <a href="https://sq-quark.com/guide/space-full">full-volume triage workflows</a> keeps on-call engineers from panicking or force-rebooting locked hosts during capacity emergencies and preserves copy-on-write tree integrity throughout recovery.</p>
+<footer><p>Jarether Griffward responds to storage outages on production Linux clusters running ZFS and Btrfs. His postmortems document recovery procedures when copy-on-write guarantees collide with zero free blocks.</p></footer>
+</article>
+</body>
+</html>
