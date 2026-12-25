@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CLI Cookbook: Staging Headless Remote Pulls Before Local rsync Synchronization — Jarether Griffward</title>
+<meta name="description" content="Step-by-step Linux CLI recipes for delegating slow remote pulls to an always-on staging host and pulling verified archives locally over SSH with rsync.">
+<style>
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;line-height:1.7;max-width:740px;margin:40px auto;padding:0 20px;color:#1f2937;background:#fafafa}
+header{border-bottom:1px solid #e5e7eb;padding-bottom:16px;margin-bottom:24px}
+h1{font-size:1.75rem;line-height:1.3;margin:0 0 8px;color:#111827}
+.meta{color:#6b7280;font-size:.92rem}
+h2,h3{color:#111827;margin-top:26px}
+code{background:#eef2ff;padding:2px 5px;border-radius:4px;font-size:.92em}
+a{color:#1d4ed8}
+footer{margin-top:40px;padding-top:16px;border-top:1px solid #e5e7eb;color:#6b7280;font-size:.9rem}
+</style>
+</head>
+<body>
+<article>
+<header>
+<h1>CLI Cookbook: Staging Headless Remote Pulls Before Local rsync Synchronization</h1>
+<p class="meta">By Jarether Griffward · Technical Field Notes</p>
+<p><em>Step-by-step Linux CLI recipes for delegating slow remote pulls to an always-on staging host and pulling verified archives locally over SSH with rsync.</em></p>
+</header>
+<p>Pulling multi-gigabyte datasets directly onto a laptop over flaky Wi-Fi ties up local sleep states and breaks whenever the user closes the lid. Decoupling acquisition from local delivery—fetching first onto an always-on Linux staging box, verifying cryptographic checksums, then mirroring locally via <code>rsync</code>—turns fragile interactive downloads into deterministic background jobs.</p>
+<h2>Recipe 1: Detached Acquisition via systemd-run</h2>
+<p>Instead of leaving unmanaged <code>nohup</code> shells running across SSH drops, launch remote fetches as transient systemd units that log cleanly to <code>journald</code> and isolate resource budgets:</p>
+<p>```bash</p>
+<p>systemd-run --user --unit=fetch-dataset \</p>
+<p>curl -fL --retry 5 --retry-all-errors -C - \</p>
+<p>-o /srv/stage/archive.tar.zst.part sftp://mirror-gateway/pub/archive.tar.zst</p>
+<p>```</p>
+<p>The <a href="https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html">systemd service manual</a> details how <code>MemoryMax=</code> and <code>IOReadBandwidthMax=</code> keep background fetchers from starving co-located workloads on shared staging nodes.</p>
+<h2>Recipe 2: Atomic Promotion and Checksum Gate</h2>
+<p>Verify the staged artifact against upstream publisher manifests before exposing it inside the pull directory, preventing half-downloaded blobs from entering downstream backup trees:</p>
+<p>```bash</p>
+<p>cd /srv/stage &amp;&amp; sha256sum -c archive.tar.zst.sha256 &amp;&amp; \</p>
+<p>mv /srv/stage/archive.tar.zst.part /srv/ready/archive.tar.zst</p>
+<p>```</p>
+<p>Using <a href="https://www.gnu.org/software/coreutils/manual/coreutils.html">GNU coreutils sha256sum</a> guarantees downstream <code>rsync</code> callers never observe partially written <code>.part</code> files inside <code>/srv/ready/</code>.</p>
+<h2>Recipe 3: Bandwidth-Safe Local Pull Over SSH</h2>
+<p>Once staged, pull verified trees down to workstation NVMe arrays using partial-transfer flags documented in the <a href="https://man7.org/linux/man-pages/man1/rsync.1.html">rsync manual page</a>:</p>
+<p>```bash</p>
+<p>rsync -avh --partial --append-verify --bwlimit=25M \</p>
+<p>stage-node:/srv/ready/ /mnt/local-archive/</p>
+<p>```</p>
+<p>Adding <code>--append-verify</code> forces <code>rsync</code> to re-checksum pre-existing prefixes before appending new blocks, catching silent disk bitrot on the destination laptop after sudden sleep cycles. When staging boxes run tight on capacity, pairing <code>rsync --remove-source-files</code> only after local verification succeeds frees upstream scratch space automatically without risking premature deletion.</p>
+<h2>Why Decoupled Staging Survives Edge Dropouts</h2>
+<p>Mobile workstations frequently hop between corporate VPNs, cellular hotspots, and hotel captives that reset long-lived TCP connections every few minutes. Keeping the heavy upstream pull pinned inside a datacenter or always-on home server insulates remote mirrors from repeated partial restarts while giving the user clean, resumable SSH pulls whenever bandwidth opens up. Teams coordinating unattended edge pulls alongside local workstation mirrors can standardize around <a href="https://sq-quark.com/guide/lixian">asynchronous offline retrieval pipelines</a> to keep mobile clients free of long-running sockets.</p>
+<footer><p>Jarether Griffward builds unattended Linux storage workflows for field researchers operating over intermittent satellite and cellular connections. He favors decoupled staging nodes over fragile laptop sessions.</p></footer>
+</article>
+</body>
+</html>
