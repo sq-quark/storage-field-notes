@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Architecture Memo: Deterministic Media Archiving with ExifTool, Sidecars, and ZFS — Jarether Griffward</title>
+<meta name="description" content="An engineering blueprint for ingesting mobile DCIM exports into Linux ZFS datasets with EXIF date normalization, sidecar preservation, and immutable manifests.">
+<style>
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;line-height:1.7;max-width:740px;margin:40px auto;padding:0 20px;color:#1f2937;background:#fafafa}
+header{border-bottom:1px solid #e5e7eb;padding-bottom:16px;margin-bottom:24px}
+h1{font-size:1.75rem;line-height:1.3;margin:0 0 8px;color:#111827}
+.meta{color:#6b7280;font-size:.92rem}
+h2,h3{color:#111827;margin-top:26px}
+code{background:#eef2ff;padding:2px 5px;border-radius:4px;font-size:.92em}
+a{color:#1d4ed8}
+footer{margin-top:40px;padding-top:16px;border-top:1px solid #e5e7eb;color:#6b7280;font-size:.9rem}
+</style>
+</head>
+<body>
+<article>
+<header>
+<h1>Architecture Memo: Deterministic Media Archiving with ExifTool, Sidecars, and ZFS</h1>
+<p class="meta">By Jarether Griffward · Technical Field Notes</p>
+<p><em>An engineering blueprint for ingesting mobile DCIM exports into Linux ZFS datasets with EXIF date normalization, sidecar preservation, and immutable manifests.</em></p>
+</header>
+<h2>Problem Statement</h2>
+<p>Relying on filesystem <code>mtime</code> to organize photos transferred from phones or SD cards fails routinely: MTP bridges, cloud exports, and FAT32 cards rewrite modification timestamps during copy operations. Worse, stripping <code>.AAE</code> non-destructive edit files or <code>.xmp</code> sidecars severs Lightroom and Photos adjustments from raw camera originals, silently discarding hours of color grading.</p>
+<h2>Ingestion Pipeline Design</h2>
+<p>A deterministic Linux archive workflow ingests raw camera dumps into a staging ZFS dataset, sorts assets strictly by embedded capture metadata, and locks completed monthly directories behind read-only snapshots.</p>
+<p>1. <strong>Metadata-driven path canonicalization:</strong> Use <code>exiftool</code> to rename and sort files by <code>DateTimeOriginal</code> or QuickTime <code>CreationDate</code>, referencing standard <a href="https://exiftool.org/TagNames/EXIF.html">EXIF tag definitions</a>. Always pass sidecar pairing rules (<code>-ext+ AAE -ext+ XMP</code>) so edit sidecars stay bound to their parent image stem across folder moves.</p>
+<p>2. <strong>Collision-safe burst handling:</strong> Append sub-second counters (<code>%%-c</code>) during renames so continuous shutter frames taken within one second never overwrite earlier exposures.</p>
+<p>3. <strong>Bit-level manifest generation:</strong> Immediately generate SHA-256 manifests inside each finalized <code>YYYY/MM</code> folder using <a href="https://www.gnu.org/software/coreutils/manual/coreutils.html">GNU coreutils checksum utilities</a> before any viewer app touches thumbnails.</p>
+<h2>ZFS Snapshot and Offsite Replication</h2>
+<p>Hosting the archive on a mirrored pool documented in <a href="https://openzfs.github.io/openzfs-docs/man/master/8/zfs.8.html">OpenZFS administration guides</a> adds inline Fletcher-4 or SHA-256 block checksums that catch silent media decay during monthly scrubs. Once ingestion completes, creating <code>zfs snapshot tank/photos@ingest-2026-12</code> guarantees immutability before replicating deltas to an offsite backup node via <code>zfs send -i</code>.</p>
+<h2>Operational Guardrails</h2>
+<p>Never run destructive deduplication tools like <code>rmlint</code> across unverified live imports without comparing EXIF orientation tags and bit depths; preview JPEGs and DNG masters often share timestamps while holding vastly different dynamic range. Likewise, keep <code>atime</code> updates disabled (<code>zfs set atime=off tank/photos</code>) so catalog browsers scanning thousands of thumbnails never trigger unnecessary metadata copy-on-write churn. Finally, test restore drills quarterly by mounting replicated snapshots read-only, checking raw camera metadata round-trips, and verifying random checksums against original manifests so silent catalog database corruption never goes undetected. Standardizing ingestion around <a href="https://sq-quark.com/guide/backup-photos">automated photo archive pipelines</a> keeps cross-device camera libraries organized, deduplicated, and verifiable decades later without relying on fragile proprietary cloud catalogs or mutable filesystem timestamps.</p>
+<footer><p>Jarether Griffward builds deterministic media preservation pipelines for documentary teams and field labs. His systems pair metadata-driven folder trees with copy-on-write snapshot verification.</p></footer>
+</article>
+</body>
+</html>
