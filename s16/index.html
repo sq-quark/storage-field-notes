@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Checklist: Reliable Mobile-to-Linux Bulk Media Transfers via adb, MTP, and WireGuard SFTP — Jarether Griffward</title>
+<meta name="description" content="A field checklist comparing USB MTP fragility against adb pull and WireGuard-tunneled SFTP when offloading large video libraries onto Linux workstations.">
+<style>
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;line-height:1.7;max-width:740px;margin:40px auto;padding:0 20px;color:#1f2937;background:#fafafa}
+header{border-bottom:1px solid #e5e7eb;padding-bottom:16px;margin-bottom:24px}
+h1{font-size:1.75rem;line-height:1.3;margin:0 0 8px;color:#111827}
+.meta{color:#6b7280;font-size:.92rem}
+h2,h3{color:#111827;margin-top:26px}
+code{background:#eef2ff;padding:2px 5px;border-radius:4px;font-size:.92em}
+a{color:#1d4ed8}
+footer{margin-top:40px;padding-top:16px;border-top:1px solid #e5e7eb;color:#6b7280;font-size:.9rem}
+</style>
+</head>
+<body>
+<article>
+<header>
+<h1>Checklist: Reliable Mobile-to-Linux Bulk Media Transfers via adb, MTP, and WireGuard SFTP</h1>
+<p class="meta">By Jarether Griffward · Technical Field Notes</p>
+<p><em>A field checklist comparing USB MTP fragility against adb pull and WireGuard-tunneled SFTP when offloading large video libraries onto Linux workstations.</em></p>
+</header>
+<p>Connecting an Android handset to a Linux desktop over USB Media Transfer Protocol (MTP) frequently drops mid-transfer on folders holding thousands of RAW photos or 4K clips. MTP locks the device database during single-threaded enumeration, rewrites timestamps inconsistently, and lacks reliable byte-offset resume after cable bumps.</p>
+<h2>Transport Selection Checklist</h2>
+<ul>
+<li>[ ] <strong>Skip FUSE-MTP mounts for multi-gigabyte batches:</strong> Review limitations noted on the <a href="https://wiki.archlinux.org/title/MTP">Arch Linux MTP wiki</a>, where single-command timeouts stall desktop file managers during bulk listings.</li>
+<li>[ ] <strong>Prefer <code>adb pull -a</code> over USB 3.x cables:</strong> Enable USB debugging temporarily and run <code>adb pull -a /sdcard/DCIM/Camera /mnt/ingest/phone/</code> so modification timestamps (<code>-a</code>) transfer intact across the ADB daemon.</li>
+<li>[ ] <strong>Use WireGuard + OpenSSH/SFTP for wireless incremental pulls:</strong> On untrusted or metered Wi-Fi, tunnel traffic through <a href="https://www.wireguard.com/protocol/">WireGuard</a> and pull via <code>rsync -avh --ignore-existing --partial</code> against a mobile Termux <code>sshd</code> listener.</li>
+</ul>
+<h2>Integrity and Staging Verification</h2>
+<ul>
+<li>[ ] <strong>Verify USB controller power stability:</strong> Plug high-draw phones into rear motherboard USB-C ports rather than unpowered front-panel hubs to prevent bus resets mid-copy.</li>
+<li>[ ] <strong>Check destination filesystem limits:</strong> Confirm exFAT or ext4 staging drives support &gt;4 GiB video files (<code>FAT32</code> silently aborts at the 4 GiB boundary).</li>
+<li>[ ] <strong>Compare source vs destination counts:</strong> Run <code>adb shell &#x27;ls -1 /sdcard/DCIM/Camera | wc -l&#x27;</code> against local directory counts and verify random sample hashes with <a href="https://www.gnu.org/software/coreutils/manual/coreutils.html">GNU coreutils sha256sum</a> before clearing handset storage.</li>
+</ul>
+<h2>Automated Post-Ingest Hygiene</h2>
+<ul>
+<li>[ ] **Quarantine <code>.trashed-*</code> Android stubs:** Filter hidden <code>.trashed</code> and <code>.thumbnails</code> caches during pull commands so deleted drafts never pollute master archives.</li>
+<li>[ ] <strong>Snapshot before culling:</strong> Take a read-only Btrfs or ZFS snapshot right after ingest finishes so accidental deletions during post-processing remain trivial to undo.</li>
+<li>[ ] <strong>Verify battery and sleep wake-locks:</strong> Keep mobile screens awake or run <code>termux-wake-lock</code> during wireless SFTP pushes so background OS power savers do not kill active SSH sockets halfway.</li>
+<li>[ ] <strong>Log transferred manifests locally:</strong> Append every pulled filename and SHA-256 digest to a dated ingest log so duplicate re-pulls skip previously archived clips cleanly.</li>
+</ul>
+<p>Following disciplined <a href="https://sq-quark.com/guide/sync-phone-pc">mobile-to-desktop transfer workflows</a> eliminates silent MTP drops and preserves intact camera metadata across every device refresh.</p>
+<footer><p>Jarether Griffward builds zero-cloud mobile ingest stations for field journalists and researchers. His checklists prioritize resume capability and timestamp preservation over fragile desktop GUI bridges.</p></footer>
+</article>
+</body>
+</html>
