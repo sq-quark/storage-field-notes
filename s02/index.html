@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Postmortem: Diagnosing Magnet DHT Bootstrap Stalls and UDP Tracker Drops Behind NAT — Jarether Griffward</title>
+<meta name="description" content="A failure analysis of BitTorrent magnet metadata stalls caused by symmetric NAT port randomization, IPv6 dual-stack timeouts, and BEP-9 peer handshake mismatches.">
+<style>
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;line-height:1.7;max-width:740px;margin:40px auto;padding:0 20px;color:#1f2937;background:#fafafa}
+header{border-bottom:1px solid #e5e7eb;padding-bottom:16px;margin-bottom:24px}
+h1{font-size:1.75rem;line-height:1.3;margin:0 0 8px;color:#111827}
+.meta{color:#6b7280;font-size:.92rem}
+h2,h3{color:#111827;margin-top:26px}
+code{background:#eef2ff;padding:2px 5px;border-radius:4px;font-size:.92em}
+a{color:#1d4ed8}
+footer{margin-top:40px;padding-top:16px;border-top:1px solid #e5e7eb;color:#6b7280;font-size:.9rem}
+</style>
+</head>
+<body>
+<article>
+<header>
+<h1>Postmortem: Diagnosing Magnet DHT Bootstrap Stalls and UDP Tracker Drops Behind NAT</h1>
+<p class="meta">By Jarether Griffward · Technical Field Notes</p>
+<p><em>A failure analysis of BitTorrent magnet metadata stalls caused by symmetric NAT port randomization, IPv6 dual-stack timeouts, and BEP-9 peer handshake mismatches.</em></p>
+</header>
+<h2>Incident Summary</h2>
+<p>During a scheduled redistribution of open geospatial datasets, three headless Linux seedboxes stalled indefinitely at zero percent while resolving magnet URIs. Local daemon logs showed active outbound TCP sockets yet zero incoming metadata blocks after twenty minutes. Packet captures revealed that UDP DHT queries left each host on randomized ephemeral ports while symmetric carrier-grade NAT rewrote source mappings before distant bootstrap nodes could return peer lists.</p>
+<h2>Root Cause Analysis</h2>
+<p>Unlike <code>.torrent</code> files that already embed piece hashes and file trees, a magnet link carries only an info-hash (<code>xt=urn:btih:...</code>), forcing clients to fetch the info dictionary directly from peers via <a href="https://www.bittorrent.org/beps/bep_0009.html">BitTorrent BEP 9 metadata exchange</a>. When trackers listed inside the magnet URI are unreachable or UDP-only behind restrictive firewalls, the client relies entirely on the <a href="https://www.bittorrent.org/beps/bep_0005.html">Kademlia DHT protocol in BEP 5</a> to discover active swarm participants.</p>
+<p>Three compounding network faults broke peer discovery during this outage:</p>
+<ul>
+<li><strong>Symmetric NAT mapping expiry:</strong> Aggressive 30-second UDP conntrack timeouts dropped unsolicited replies from DHT routing-table hops before handshakes matured.</li>
+<li><strong>Broken IPv6 Happy Eyeballs fallback:</strong> Clients bound to dead AAAA endpoints waited thirty seconds per peer before probing reachable IPv4 sockets.</li>
+<li><strong>v1/v2 hybrid info-hash mismatch:</strong> Legacy relays ignored <code>btmh</code> SHA-256 multihashes whenever <code>btih</code> SHA-1 parameters were omitted, as outlined in <a href="https://en.wikipedia.org/wiki/Magnet_URI_scheme">the Magnet URI scheme reference</a>.</li>
+</ul>
+<h2>Remediation and Verification</h2>
+<p>Switching the daemon to a pinned listening port with static DNAT forwarding restored bidirectional DHT traffic within forty seconds. Disabling broken IPv6 announcement flags on single-stack hosts prevented half-open TCP stalls during metadata exchange, and inspecting <code>ss -u -a</code> confirmed steady UDP packet flow on the configured DHT socket. Adding two public WebSocket or HTTPS trackers alongside UDP endpoints also insulated bootstrap queries against strict institutional egress filters.</p>
+<h2>Preventive Safeguards</h2>
+<p>Operators running automated ingestion pipelines should monitor metadata acquisition latency separately from payload transfer speed. Alerts ought to trigger whenever <code>ut_metadata</code> fails to resolve within three minutes, letting automation fall back to cached <code>.torrent</code> descriptors or authenticated HTTPS mirrors. Following structured <a href="https://sq-quark.com/guide/lixian-cili">magnet link queuing diagnostics</a> ensures teams isolate NAT drops and hash-format incompatibilities before swarms starve.</p>
+<footer><p>Jarether Griffward troubleshoots peer-to-peer distribution layers and kernel packet filters for research mirror operators. His field reports isolate subtle transport regressions across NAT boundaries.</p></footer>
+</article>
+</body>
+</html>
