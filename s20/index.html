@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Architecture Memo: Server-Side Object Copy vs Signed Read-Only Mirrors for Large Datasets — Jarether Griffward</title>
+<meta name="description" content="Comparing server-side remote-to-remote copy operations against ephemeral signed share mirrors when distributing terabyte-scale datasets across distributed teams.">
+<style>
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;line-height:1.7;max-width:740px;margin:40px auto;padding:0 20px;color:#1f2937;background:#fafafa}
+header{border-bottom:1px solid #e5e7eb;padding-bottom:16px;margin-bottom:24px}
+h1{font-size:1.75rem;line-height:1.3;margin:0 0 8px;color:#111827}
+.meta{color:#6b7280;font-size:.92rem}
+h2,h3{color:#111827;margin-top:26px}
+code{background:#eef2ff;padding:2px 5px;border-radius:4px;font-size:.92em}
+a{color:#1d4ed8}
+footer{margin-top:40px;padding-top:16px;border-top:1px solid #e5e7eb;color:#6b7280;font-size:.9rem}
+</style>
+</head>
+<body>
+<article>
+<header>
+<h1>Architecture Memo: Server-Side Object Copy vs Signed Read-Only Mirrors for Large Datasets</h1>
+<p class="meta">By Jarether Griffward · Technical Field Notes</p>
+<p><em>Comparing server-side remote-to-remote copy operations against ephemeral signed share mirrors when distributing terabyte-scale datasets across distributed teams.</em></p>
+</header>
+<h2>Distribution Dilemma</h2>
+<p>When distributing a 2 TB telemetry corpus across twenty partner labs, teams face a clear architectural split: issue ephemeral read-only share links so consumers pull bytes over HTTPS, or trigger server-side copy operations directly into each partner&#x27;s remote namespace.</p>
+<h2>Comparative Trade-Offs</h2>
+<p>| Criterion | Ephemeral Read-Only Share Link | Server-Side Remote Copy |</p>
+<p>| :--- | :--- | :--- |</p>
+<p>| Local egress bandwidth | High if pulled through client host | Zero client bandwidth consumed |</p>
+<p>| Link expiration risk | Breaks scripts if TTL lapses | Persists inside target namespace |</p>
+<p>| Upstream mutability | Vulnerable if publisher deletes | Isolated once copy completes |</p>
+<p>| Checksum verification | Verified post-download locally | Depends on provider ETag/hash |</p>
+<h2>Mechanics of Server-Side Transfers</h2>
+<p>When both source and destination reside within compatible cloud regions, <code>rclone copy</code> dispatches server-side API calls (<code>CopyObject</code>) without routing payload bytes through the orchestrating Linux workstation. As detailed in <a href="https://rclone.org/overview/#optional-features">rclone server-side copy documentation</a>, cross-account transfers work seamlessly when source bucket policies grant read access to the destination worker, avoiding costly local hairpinning and multi-hour VPN saturation.</p>
+<p>By contrast, distributing raw share links shifts bandwidth and retry complexity onto every downstream consumer. Expiring URLs documented under <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching">HTTP caching and validation rules</a> routinely disrupt multi-day academic pulls when origins prune old builds, rotate signing keys, or enforce per-link download caps.</p>
+<h2>Governance and Auditability</h2>
+<p>Organizations bound by reproducibility mandates should never rely exclusively on transient external links for primary archival custody. Pairing read-only distribution links with periodic server-side snapshots into immutable buckets—verified against <a href="https://csrc.nist.gov/projects/hash-functions">NIST cryptographic hash functions</a>—ensures downstream teams always retain verifiable copies even if upstream shares vanish. Keep bucket-level access audit logs enabled for ninety days so administrators can confirm which consumer accounts completed server-side clones versus external HTTPS pulls, and verify cross-region replication SLAs explicitly when choosing cloud-to-cloud tiers under strict budget limits. Evaluating <a href="https://sq-quark.com/guide/zhuancun-vs-share">server-side copy versus link sharing</a> early keeps multi-terabyte institutional research collaboration fast, resilient, and immune to vanished links while cutting unnecessary client-side NAT hairpins and duplicate downloads.</p>
+<footer><p>Jarether Griffward advises research consortia on high-volume dataset distribution and egress cost containment. His designs favor metadata-only cloning over unnecessary client-side hairpins.</p></footer>
+</article>
+</body>
+</html>
